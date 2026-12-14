@@ -2,7 +2,9 @@
   "scripts": {
     "docs:dev": "vitepress dev",
     "docs:build": "vitepress build",
-    "docs:preview": "vitepress preview"
+    "docs:preview": "vitepress preview",
+    "check": "node scripts/check-copy.mjs",
+    "plates": "node scripts/capture-plates.mjs"
   },
   "devDependencies": {
     "autoprefixer": "^10.4.16",
@@ -14,6 +16,7 @@
   },
   "dependencies": {
     "@headlessui/vue": "^1.7.16",
-    "@heroicons/vue": "^2.0.18"
+    "@heroicons/vue": "^2.0.18",
+    "three": "0.128.0"
   }
 }
