@@ -1,0 +1,11 @@
+# Netlify: the four old pages now live on the homepage. Real 301s into the tour, forced (301!) so they apply even though
+# the stub pages exist in the build. The stubs (meta refresh, location.replace, Forward.vue) stay as the fallback for
+# any host or path these rules miss. Targets match the stubs and FORWARD in .vitepress/theme/movement/data.js.
+/projects.html                    /#frozen-crow   301!
+/projects                         /#frozen-crow   301!
+/history.html                     /#history       301!
+/history                          /#history       301!
+/what-do-i-know.html              /#materials     301!
+/what-do-i-know                   /#materials     301!
+/open-source-contributions.html   /#open-source   301!
+/open-source-contributions        /#open-source   301!

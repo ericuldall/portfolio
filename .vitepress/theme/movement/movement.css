@@ -1,0 +1,1530 @@
+/* =====================================================================
+   The homepage: one long take through the Movement.
+   main.mvu is a one-cell grid. .mvu-track (the article) and .mvu-stage (the sticky picture) share the cell; the track
+   comes first in the DOM and sits above the picture (z 2) with pointer-events off except on its panels, links and
+   buttons, so the empty space between panels still reaches the canvas. A third sticky layer, .mvu-ui, shares the cell over
+   the track (z 3) and holds the controls (the callout, the tooltip, the note, the chapter rail and the HUD), so a passing
+   panel never covers them or takes their clicks; it lets every other pointer event through to the panels and the canvas.
+   Classes are mvu- (this page). The scene and the tour driver add mvh-* to the stage and is-* to stops, breaths,
+   panels and rail links. Colors and type come from the site's --mv-* tokens in theme/style.css.
+   No backdrop-filter anywhere: the depth-of-field passes are fill-bound, so every ground is solid or a plain scrim.
+   ===================================================================== */
+
+.mvu {
+  --mvu-nav: var(--vp-nav-height, 64px);
+  --mvu-edge: 24px;      /* panels sit this far in from their side */
+  --mvu-rail: 44px;      /* room the desktop rail keeps on the right */
+  --mvu-k: 1;            /* breath and dwell scale (phones .75) */
+  --mvu-lk: 1;           /* and again while a lens is on (.58) */
+  --mvu-w: clamp(460px, 39vw, 580px); /* panel width: 562 px at 1440, text measure under 62ch */
+  --mvu-ground: rgba(16, 15, 13, 0.9);
+  --mvu-hair: rgba(217, 167, 74, 0.14);
+  --mvu-scrim: rgba(12, 11, 9, 0.84);
+  --mvu-park: calc(var(--mvu-nav) + 10vh);
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  background: var(--mv-deep);
+  color: var(--mv-text);
+  font: 400 17px/1.6 var(--mv-font-body);
+  -webkit-font-smoothing: antialiased;
+  /* scrims and shadows that bleed past a phone's edge never make the page scroll sideways (clip keeps sticky working) */
+  overflow-x: clip;
+}
+
+.mvu [hidden] { display: none !important }
+html:not(.mv-js) .mvu .mvh-js { display: none !important }
+
+.mvu a:focus-visible,
+.mvu button:focus-visible,
+.mvu summary:focus-visible { outline: 2px solid var(--mv-violet); outline-offset: 2px; border-radius: 4px }
+.mvu .mvu-h:focus { outline: none }
+.mvu .mvu-h:focus-visible { outline: 2px solid var(--mv-violet); outline-offset: 6px; border-radius: 2px }
+
+/* The homepage keeps the nav in view on phones too (the default theme lets it scroll away below 960 px), so the stage
+   can stick right under it. The default theme's "Return to top" bar has nothing to do on this page. */
+@media (max-width: 959px) {
+  .mvh-layout .VPNav,
+  .Layout:has(main.mvu) .VPNav { position: sticky; top: 0; background-color: var(--vp-nav-bg-color) }
+}
+.mvh-layout .VPLocalNav,
+.Layout:has(main.mvu) .VPLocalNav { display: none }
+/* the colophon's link is told apart by more than its color */
+.Layout:has(main.mvu) .mv-footer__message a { text-decoration: underline; text-underline-offset: 3px }
+
+/* ================================================================ the stage */
+.mvu-stage {
+  grid-area: 1 / 1;
+  position: sticky;
+  top: var(--mvu-nav);
+  align-self: start;
+  height: calc(100vh - var(--mvu-nav));
+  height: calc(100svh - var(--mvu-nav));
+  min-height: 300px;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 58%, #2b2a24 0%, var(--mv-bench) 55%, var(--mv-deep) 100%);
+}
+.mvu-poster,
+.mvu-plate {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  object-fit: cover;
+  object-position: 50% 50%;
+  display: block;
+  user-select: none;
+  pointer-events: none;
+}
+.mvu-plate { opacity: 0; transition: opacity 0.7s ease }
+.mvu-plate[data-on] { opacity: 1 }
+.mvu-plate:not([src]) { display: none }
+
+.mvu-cv {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  outline: none;
+  touch-action: pan-y; /* in the tour a vertical swipe always scrolls the page */
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 0.6s ease;
+}
+.mvu-stage.mvh-shown .mvu-cv { opacity: 1 }
+.mvu-stage.mvh-dead .mvu-cv { visibility: hidden }
+.mvu-cv.mvh-pt { cursor: pointer }
+.mvu-cv.mvh-dr { cursor: grabbing }
+.mvu[data-explore] .mvu-cv { touch-action: none }
+/* the canvas paints over an outline drawn on itself, so explore mode's focus ring is drawn on the stage */
+.mvu-cv:focus-visible { outline: 2px solid var(--mv-violet); outline-offset: -3px }
+@supports selector(:has(*)) {
+  .mvu-cv:focus-visible { outline: none }
+  .mvu-stage:has(.mvu-cv:focus-visible)::after {
+    content: "";
+    position: absolute;
+    inset: 3px;
+    z-index: 8;
+    pointer-events: none;
+    border: 2px solid var(--mv-violet);
+    border-radius: 3px;
+  }
+}
+
+/* the controls layer: the same box as the stage, over the article */
+.mvu-ui {
+  grid-area: 1 / 1;
+  position: sticky;
+  top: var(--mvu-nav);
+  align-self: start;
+  z-index: 3;
+  height: calc(100vh - var(--mvu-nav));
+  height: calc(100svh - var(--mvu-nav));
+  min-height: 300px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.mvu-ui .mvu-rail { pointer-events: auto }
+
+/* the in-world label on the held part: one transform per frame from the scene (the reticle's centre is the point) */
+.mvu-callout {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 3;
+  margin: -8px 0 0 -8px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+  will-change: transform;
+  color: var(--mv-gilt-light);
+}
+.mvu-callout svg { flex: none; display: block; filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7)) }
+.mvu-callout span {
+  padding: 5px 8px 4px;
+  border-radius: 4px;
+  background: rgba(16, 15, 13, 0.82);
+  color: var(--mv-text);
+  font: 500 11px/1.2 var(--mv-font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+.mvu-callout span:empty { display: none }
+/* near the right edge (the scene sets data-flip) the label reads to the left of the reticle */
+.mvu-callout[data-flip] { flex-direction: row-reverse; margin-left: 0; translate: calc(-100% + 8px) 0 }
+/* the scene sets data-up where the label would sit on the subject itself (the crown, a jewel): it rises off the reticle */
+.mvu-callout[data-up] span { translate: 0 -24px }
+
+.mvu-tip {
+  position: absolute;
+  z-index: 4;
+  pointer-events: none;
+  padding: 5px 9px;
+  border-radius: 5px;
+  background: rgba(16, 15, 13, 0.92);
+  color: var(--mv-text);
+  font: 500 12px/1.4 var(--mv-font-mono);
+  white-space: nowrap;
+  transform: translate(14px, 14px);
+}
+
+/* top left, above the line parked panels stop at (nav + 10vh), so no panel ever covers it; the stage sits under the
+   track, so anywhere lower a passing panel would */
+.mvu-fb {
+  position: absolute;
+  z-index: 5;
+  left: var(--mvu-edge);
+  top: 14px;
+  margin: 0;
+  width: fit-content;
+  max-width: calc(100% - 2 * var(--mvu-edge) - var(--mvu-rail));
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: rgba(16, 15, 13, 0.86);
+  color: var(--mv-text);
+  font: 12px/1.5 var(--mv-font-mono);
+}
+
+/* the fallback: no WebGL, a failed load or a lost scene. The poster and the per-stop plates stand in. */
+.mvu[data-dead] .mvu-callout,
+.mvu[data-dead] .mvu-tip,
+.mvu-stage.mvh-dead ~ .mvu-ui .mvu-callout,
+.mvu-stage.mvh-dead ~ .mvu-ui .mvu-tip { display: none !important }
+
+/* ================================================================ the track */
+.mvu-track {
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 2;
+  min-width: 0;
+  pointer-events: none;
+  transition: opacity 0.35s ease, visibility 0s;
+}
+.mvu-track a,
+.mvu-track button,
+.mvu-panel,
+.mvu-arrival-in { pointer-events: auto }
+
+/* Look around: the article steps aside while the canvas has the reader */
+.mvu[data-explore] .mvu-track,
+.mvu[data-sheet] .mvu-track {
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.35s ease, visibility 0s 0.35s;
+}
+
+.mvu-skip {
+  position: absolute;
+  z-index: 10;
+  left: 16px;
+  top: 10px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  background: var(--mv-text);
+  color: var(--mv-deep);
+  font: 600 14px/1.2 var(--mv-font-body);
+  text-decoration: none;
+  transform: translateY(-160%);
+  opacity: 0;
+}
+.mvu-skip:focus { transform: none; opacity: 1 }
+
+/* ---------------------------------------------------------------- bands: breath, hold, dwell
+   Breath and dwell heights (vh on desktop) come from the stop's weight. data-breath="long" adds 15, an inline --b sets
+   the breath outright, and folded stops (a lens is on) drop to 15/0. Phones scale both by .75 (breath at least 32svh). */
+.mvu-breath,
+.mvu-stop {
+  --b: 40;
+  --bx: 0;
+  --d: 0;
+}
+[data-weight="heavy"] { --b: 55; --d: 55 }
+[data-weight="medium"] { --b: 40; --d: 20 }
+[data-weight="light"] { --b: 30; --d: 0 }
+[data-weight="opener"] { --b: 70; --d: 30 }
+[data-weight="back"] { --b: 40; --d: 12 }
+.mvu-breath[data-breath="long"] { --bx: 15 }
+
+.mvu-breath {
+  position: relative;
+  height: calc((var(--b) + var(--bx)) * var(--mvu-k) * var(--mvu-lk) * 1vh);
+  height: calc((var(--b) + var(--bx)) * var(--mvu-k) * var(--mvu-lk) * 1svh);
+}
+.mvu-dwell {
+  height: calc(var(--d) * var(--dk, 1) * var(--mvu-k) * var(--mvu-lk) * 1vh);
+  height: calc(var(--d) * var(--dk, 1) * var(--mvu-k) * var(--mvu-lk) * 1svh);
+}
+/* at the end of the page the footer lifts the sticky controls with the article's last edge, so the last stop keeps
+   enough room under its panel for its links to clear the HUD and the lens chip */
+.mvu-track > .mvu-stop:last-child > .mvu-dwell { min-height: 84px }
+/* a lens is the short version of the take: the stops it keeps travel and dwell about half as long, the
+   folded ones exactly 15/0, and the two title cards keep less air around them (each lens stays under 22 screens; a
+   card's breath never folds, so its card always has room) */
+html.mv-js .mvu:is([data-lens="marketing"], [data-lens="technology"], [data-lens="ai"]) { --mvu-lk: 0.51 }
+html.mv-js .mvu:is([data-lens="marketing"], [data-lens="technology"], [data-lens="ai"]) .mvu-breath--card { padding-top: 40px; padding-bottom: calc(var(--mvu-park) + 60px) }
+html.mv-js .mvu-breath.is-folded { --mvu-lk: 1 }
+/* A panel too tall to park scrolls past its subject while the camera pushes in (the push starts at its middle), so
+   it keeps only 40% of its dwell: a short look at the Detail shot once the text has gone. */
+@media (min-width: 600px) and (min-height: 501px), (min-width: 600px) and (orientation: portrait) {
+  html.mv-js .mvu-stop:has(> .mvu-panel:not(.is-park)) { --dk: 0.4 }
+}
+html.mv-js .mvu-breath.is-folded:not(.mvu-breath--card) { --b: 15 !important; --bx: 0 !important }
+html.mv-js .mvu-stop.is-folded:not([data-open]) { --d: 0 }
+/* A folded stop lands with its bar on the reading line, so a title card right behind it would fill the lower part of
+   that frame. The card starts below the fold instead: the folded stop's frame holds its part and its bar, and the card
+   rises as the camera leaves for the card's own stop. */
+@media (min-width: 600px) and (min-height: 501px), (min-width: 600px) and (orientation: portrait) {
+  html.mv-js .mvu-stop.is-folded:not([data-open]) + .mvu-breath--card { padding-top: calc(38vh - 40px); padding-top: calc(38svh - 40px) }
+  /* and a stop the lens keeps loses half its dwell, which would bring the card up into its landing in the same way, so
+     the card takes that half back as air above it (both stops before a card are medium: a 20 dwell, 10 lost) */
+  html.mv-js .mvu:is([data-lens="marketing"], [data-lens="technology"], [data-lens="ai"]) .mvu-stop[data-weight="medium"]:not(.is-folded) + .mvu-breath--card { padding-top: calc(40px + 10vh); padding-top: calc(40px + 10svh) }
+}
+
+.mvu-stop {
+  position: relative;
+  scroll-margin-top: var(--mvu-park);
+}
+/* a native jump to anything else in the article (the route lists, a service-record line) clears the nav too */
+.mvu-track [id]:not(.mvu-arrival) { scroll-margin-top: var(--mvu-park) }
+
+/* ---------------------------------------------------------------- arrival (#top): one stage tall, the H1 lower left */
+.mvu-arrival {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  box-sizing: border-box;
+  height: calc(100vh - var(--mvu-nav));
+  height: calc(100svh - var(--mvu-nav));
+  min-height: 300px;
+  padding: 0 var(--mvu-edge) 104px;
+  scroll-margin-top: 0;
+}
+.mvu-arrival-in {
+  position: relative;
+  z-index: 0;
+  max-width: 560px;
+}
+/* the lower-left corner darkens toward the text: no edge, the right of the frame stays bright, and the HUD strip at
+   the bottom stays clear */
+.mvu-arrival::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: linear-gradient(0deg, rgba(10, 9, 8, 0) 0, rgba(10, 9, 8, 0) 44px, rgba(10, 9, 8, 0.86) 112px, rgba(10, 9, 8, 0.76) 42%, rgba(10, 9, 8, 0.3) 62%, rgba(10, 9, 8, 0) 78%);
+  -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 34%, rgba(0, 0, 0, 0.4) 56%, transparent 74%);
+  mask-image: linear-gradient(90deg, #000 0%, #000 34%, rgba(0, 0, 0, 0.4) 56%, transparent 74%);
+}
+.mvu-arrival-in { z-index: 1 }
+.mvu-arrival h1 {
+  margin: 0;
+  color: var(--mv-text);
+  font: 600 clamp(60px, 7vw, 104px)/0.92 var(--mv-font-display);
+  letter-spacing: -0.012em;
+  font-feature-settings: 'lnum', 'kern';
+}
+.mvu-sub {
+  margin: 16px 0 0;
+  max-width: 44ch;
+  color: var(--mv-text);
+  font-size: 18px;
+  line-height: 1.5;
+}
+.mvu-doors-l {
+  margin: 26px 0 0;
+  color: var(--mv-gilt);
+  font: 500 12px/1.4 var(--mv-font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.mvu-doors {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.mvu-door {
+  display: inline-flex;
+  align-items: center;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 9px 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 167, 74, 0.55);
+  background: rgba(16, 15, 13, 0.7);
+  color: var(--mv-text);
+  font: 600 14px/1.2 var(--mv-font-body);
+  text-decoration: none;
+  transition: border-color 0.2s, background-color 0.2s, color 0.2s;
+}
+.mvu-door:hover { border-color: var(--mv-gilt); background: rgba(217, 167, 74, 0.14); color: var(--mv-text) }
+.mvu-whole { margin: 14px 0 0 }
+.mvu-whole a {
+  color: var(--mv-text);
+  font: 500 14px/1.4 var(--mv-font-body);
+  text-decoration: underline;
+  text-decoration-color: rgba(217, 167, 74, 0.6);
+  text-underline-offset: 4px;
+}
+.mvu-whole a:hover { color: var(--mv-gilt-light) }
+.mvu-cue {
+  margin: 22px 0 0;
+  color: var(--mv-text);
+  opacity: 0.8;
+  font: 500 11px/1.4 var(--mv-font-mono);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+/* ---------------------------------------------------------------- chapter title cards (II and V ride through a breath) */
+.mvu-breath--card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  box-sizing: border-box;
+  height: auto;
+  min-height: calc((var(--b) + var(--bx)) * var(--mvu-k) * var(--mvu-lk) * 1vh);
+  min-height: calc((var(--b) + var(--bx)) * var(--mvu-k) * var(--mvu-lk) * 1svh);
+  /* the clear band under the card: the stop's own landing shows nav + 10vh above its panel, plus the scrim's glow */
+  padding: 72px calc(var(--mvu-edge) + var(--mvu-rail)) calc(var(--mvu-park) + 150px) var(--mvu-edge);
+}
+.mvu-chapter {
+  position: relative;
+  z-index: 0;
+  max-width: 720px;
+  text-align: center;
+  pointer-events: none;
+}
+.mvu-chapter::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: -12px -20px;
+  border-radius: 48px;
+  background: var(--mvu-scrim);
+  box-shadow: 0 0 96px 30px var(--mvu-scrim);
+}
+.mvu-chapter .mvu-eyebrow { justify-content: center }
+.mvu-chapter-h {
+  margin: 0;
+  color: var(--mv-text);
+  font: 600 clamp(48px, 5.4vw, 80px)/0.98 var(--mv-font-display);
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+.mvu-quote {
+  margin: 22px auto 0;
+  max-width: 34em;
+}
+.mvu-quote p {
+  margin: 0;
+  color: var(--mv-text);
+  font: italic 500 clamp(21px, 1.9vw, 26px)/1.38 var(--mv-font-display);
+  text-wrap: pretty;
+}
+.mvu-chapter-lede {
+  margin: 18px auto 0;
+  max-width: 36em;
+  color: var(--mv-text);
+  font-size: 18px;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+
+/* ---------------------------------------------------------------- panels */
+.mvu-panel {
+  position: relative;
+  z-index: 0;
+  box-sizing: border-box;
+  width: var(--mvu-w);
+  max-width: calc(100% - 2 * var(--mvu-edge));
+  margin-left: var(--mvu-edge);
+  color: var(--mv-text);
+  font-size: 17px;
+  line-height: 1.6;
+  transition: opacity 0.35s ease;
+}
+.mvu-stop[data-side="right"] > .mvu-panel {
+  margin-left: auto;
+  margin-right: calc(var(--mvu-edge) + var(--mvu-rail));
+  max-width: calc(100% - 2 * var(--mvu-edge) - var(--mvu-rail));
+}
+.mvu-stop[data-side="center"] > .mvu-panel {
+  margin-left: auto;
+  margin-right: auto;
+  text-align: center;
+}
+/* parking (JS only): short panels hold still while the dwell pushes the camera into the Detail shot */
+html.mv-js .mvu-panel.is-park {
+  position: sticky;
+  top: var(--mvu-park);
+}
+
+/* the dark box: heavy and medium stops */
+.mvu-panel--box {
+  padding: 24px 30px 26px;
+  border-radius: 14px;
+  border: 1px solid var(--mvu-hair);
+  background: var(--mvu-ground);
+  box-shadow: 0 30px 80px -40px rgba(0, 0, 0, 0.9);
+}
+
+/* captions: light stops and the chapter openers sit on a soft scrim with no box */
+/* no box: the text sits where a box panel's text sits (24 px in, 31 px of padding and hairline), on a soft scrim that
+   feathers out instead of ending at an edge */
+.mvu-panel--caption { padding: 22px 31px 24px }
+.mvu-panel--caption::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: 14px;
+  background: var(--mvu-scrim);
+  box-shadow: 0 0 56px 18px var(--mvu-scrim);
+  pointer-events: none;
+}
+.mvu-panel--opener { width: 620px }
+.mvu-panel--opener .mvu-eyebrow { justify-content: center }
+.mvu-panel--opener .mvu-h { font-size: clamp(46px, 4.4vw, 64px); line-height: 1 }
+.mvu-panel--opener .mvu-body > p { margin-left: auto; margin-right: auto; max-width: 34em; font-size: 19px; line-height: 1.55; text-wrap: pretty }
+
+/* paper: the service record, the same cream card that lies on the bench (ground and grain from .mv-paper) */
+.mvu-panel--paper {
+  padding: 28px 30px 26px;
+  border-top: 4px solid var(--mv-ruby);
+  color: var(--mv-ink);
+}
+.mvu-panel--paper .mvu-eyebrow { color: var(--mv-ink-gilt) }
+.mvu-panel--paper .mvu-h { color: var(--mv-ink) }
+.mvu-panel--paper .mvu-body > p { color: var(--mv-ink) }
+.mvu-stamp { position: absolute; top: 24px; right: 22px; padding: 4px 8px 3px; font-size: 11px }
+
+/* ---------------------------------------------------------------- panel type */
+.mvu-eyebrow {
+  margin: 0 0 12px;
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--mv-gilt);
+  font: 500 12px/1.45 var(--mv-font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.mvu-eyebrow::before {
+  content: "";
+  flex: none;
+  width: 22px;
+  height: 1px;
+  margin-top: 0.72em;
+  background: currentColor;
+  opacity: 0.7;
+}
+.mvu-chapter .mvu-eyebrow::after,
+.mvu-panel--opener .mvu-eyebrow::after {
+  content: "";
+  flex: none;
+  width: 22px;
+  height: 1px;
+  margin-top: 0.72em;
+  background: currentColor;
+  opacity: 0.7;
+}
+
+.mvu-h {
+  margin: 0;
+  color: var(--mv-text);
+  font-family: var(--mv-font-display);
+  font-weight: 600;
+  letter-spacing: -0.005em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+h2.mvu-h { font-size: clamp(38px, 3.4vw, 50px); line-height: 1.02 }
+h3.mvu-h { font-size: clamp(32px, 2.7vw, 40px); line-height: 1.04 }
+#foreword h2.mvu-h { font-weight: 500; font-size: clamp(30px, 2.6vw, 38px); line-height: 1.14 }
+
+.mvu-body > p,
+.mvu-more > p { margin: 14px 0 0; text-wrap: pretty }
+
+.mvu-spec {
+  margin: 12px 0 0;
+  overflow: hidden;
+  color: var(--mv-muted);
+  font: 500 12.5px/1.6 var(--mv-font-mono);
+  letter-spacing: 0.02em;
+}
+/* every item carries its own separator; the one that would open a line is clipped off with the first */
+.mvu-spec-in { display: flex; flex-wrap: wrap; margin-left: -1.7em }
+.mvu-spec-i { display: flex; min-width: 0 }
+.mvu-spec-sep { flex: none; width: 1.7em; text-align: center; color: var(--mv-gilt) }
+.mvu-stop[data-side="center"] .mvu-spec-in { justify-content: center }
+
+.mvu-role {
+  margin: 10px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 12px;
+  row-gap: 2px;
+}
+.mvu-role-k {
+  flex: none;
+  color: var(--mv-gilt);
+  font: 500 11.5px/1.5 var(--mv-font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.mvu-role-v {
+  color: var(--mv-text);
+  font: italic 500 20px/1.3 var(--mv-font-display);
+}
+.mvu-stop[data-side="center"] .mvu-role { justify-content: center }
+.mvu-standfirst {
+  margin: 16px 0 0;
+  color: var(--mv-text);
+  font: 500 23px/1.34 var(--mv-font-display);
+  text-wrap: pretty;
+}
+.mvu-deeper {
+  margin: 18px 0 0;
+  padding: 1px 0 1px 16px;
+  border-left: 1px solid rgba(217, 167, 74, 0.55);
+}
+.mvu-deeper p { margin: 0; text-wrap: pretty }
+.mvu-deeper p + p { margin-top: 12px }
+.mvu-credit {
+  margin: 16px 0 0;
+  color: var(--mv-muted);
+  font: 500 13px/1.55 var(--mv-font-mono);
+}
+.mvu-body > p.mvu-credit { margin-top: 14px }
+/* a hyphenated word keeps its hyphen on the line (NW in HomeMovement) */
+.mvu-nw { white-space: nowrap }
+/* read by screen readers only (Read it names its stop) */
+.mvu-vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+.mvu-held { outline: 1px dashed var(--mv-ruby); outline-offset: 4px }
+
+.mvu-code { margin: 18px 0 0 }
+.mvu-code code {
+  display: inline-block;
+  max-width: 100%;
+  box-sizing: border-box;
+  padding: 7px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--mv-line-strong);
+  background: rgba(255, 255, 255, 0.045);
+  color: var(--mv-gilt-light);
+  font: 500 13.5px/1.45 var(--mv-font-mono);
+  overflow-wrap: anywhere;
+  user-select: all;
+  -webkit-user-select: all;
+}
+
+.mvu-links {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 22px;
+}
+.mvu-stop[data-side="center"] .mvu-links { justify-content: center }
+.mvu-links a,
+.mvu-pub a,
+.mvu-route a {
+  color: var(--mv-text);
+  text-decoration: underline;
+  text-decoration-color: rgba(217, 167, 74, 0.55);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 5px;
+  transition: color 0.2s, text-decoration-color 0.2s;
+}
+.mvu-links a { display: inline-block; padding: 4px 0; font: 500 14px/1.4 var(--mv-font-mono) }
+.mvu-links a:hover,
+.mvu-pub a:hover,
+.mvu-route a:hover { color: var(--mv-gilt-light); text-decoration-color: currentColor }
+
+/* Read it / Fold it: only on a folded stop (a lens is on) */
+.mvu-read {
+  display: none;
+  margin: 14px 0 0;
+  align-items: center;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 7px 15px;
+  border-radius: 999px;
+  border: 1px solid var(--mv-line-strong);
+  background: rgba(255, 255, 255, 0.03);
+  color: var(--mv-text);
+  font: 600 13px/1.2 var(--mv-font-body);
+  cursor: pointer;
+}
+.mvu-read:hover { border-color: var(--mv-gilt) }
+html.mv-js .mvu-stop.is-folded .mvu-read { display: inline-flex }
+html.mv-js .mvu-stop.is-folded:not([data-open]) .mvu-body { display: none }
+/* folded to one line: the eyebrow, then the title with Read it beside it */
+html.mv-js .mvu-stop.is-folded:not([data-open]) > .mvu-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 16px;
+  padding-top: 16px;
+  padding-bottom: 16px;
+  text-align: left;
+}
+html.mv-js .mvu-stop.is-folded:not([data-open]) > .mvu-panel > .mvu-eyebrow { grid-column: 1 / -1; margin-bottom: 4px }
+html.mv-js .mvu-stop.is-folded:not([data-open]) .mvu-h { font-size: 28px; line-height: 1.1 }
+/* a folded bar is a solid tab: nothing in the shot behind it (the certificate's seal under Carrier Crow) shows through */
+html.mv-js .mvu-stop.is-folded:not([data-open]) > .mvu-panel--box { background: var(--mv-deep) }
+html.mv-js .mvu-stop.is-folded:not([data-open]) .mvu-read { margin: 0 }
+
+/* More on <name>: phones only (see below) */
+.mvu-more-t { display: none }
+
+/* ---------------------------------------------------------------- instruments */
+.mvu-inst {
+  margin: 20px 0 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--mv-line);
+}
+/* the crown and the wind need the live movement: until it is ready they keep their room (so the page doesn't grow under
+   the reader when it is), and in the fallback they go */
+.mvu:not([data-live]) .mvu-inst[data-kind="brake"],
+.mvu:not([data-live]) .mvu-inst[data-kind="wind"] { visibility: hidden }
+.mvu[data-dead] .mvu-inst[data-kind="brake"],
+.mvu[data-dead] .mvu-inst[data-kind="wind"] { display: none }
+.mvu-inst-b {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  box-sizing: border-box;
+  padding: 10px 18px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 167, 74, 0.6);
+  background: rgba(217, 167, 74, 0.08);
+  color: var(--mv-text);
+  font: 600 14px/1.2 var(--mv-font-body);
+  cursor: pointer;
+  transition: background-color 0.2s, border-color 0.2s, color 0.2s;
+}
+.mvu-inst-b:hover { border-color: var(--mv-gilt); background: rgba(217, 167, 74, 0.16) }
+.mvu-inst-b[aria-pressed="true"] { border-color: var(--mv-violet); background: var(--mv-violet); color: var(--mv-deep) }
+.mvu-inst-b:disabled { cursor: default }
+.mvu-inst-b[aria-busy="true"] { opacity: 0.7 }
+.mvu-inst-wind {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.mvu-inst-n {
+  margin: 10px 0 0;
+  color: var(--mv-muted);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+/* ---------------------------------------------------------------- Results: the certificate's one line, set between gilt rules */
+#results > .mvu-panel--box { background: rgba(16, 15, 13, 0.96) }
+.mvu-body > p.mvu-statement {
+  margin: 18px 0 0;
+  padding: 16px 0 18px;
+  border-top: 1px solid rgba(217, 167, 74, 0.45);
+  border-bottom: 1px solid rgba(217, 167, 74, 0.45);
+  color: var(--mv-gilt-light);
+  font: italic 500 clamp(30px, 2.6vw, 38px)/1.16 var(--mv-font-display);
+  text-wrap: balance;
+}
+.mvu-caption {
+  margin: 14px 0 0;
+  color: var(--mv-muted);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+/* ---------------------------------------------------------------- foreword: signature and the routes in */
+.mvu-sig {
+  margin: 24px 0 0;
+  display: flex;
+  align-items: center;
+  gap: 18px;
+}
+.mvu-sig img {
+  flex: none;
+  display: block;
+  width: 112px;
+  height: 112px;
+  box-sizing: border-box;
+  padding: 4px;
+  border: 1px solid rgba(217, 167, 74, 0.6);
+  border-radius: 2px;
+  object-fit: cover;
+  background: rgba(217, 167, 74, 0.06);
+}
+.mvu-sig figcaption {
+  color: var(--mv-gilt-light);
+  font: italic 600 32px/1 var(--mv-font-display);
+}
+.mvu-routes-h {
+  margin: 30px 0 0;
+  color: var(--mv-text);
+  font: 600 27px/1.1 var(--mv-font-display);
+}
+.mvu-routes { margin: 6px 0 0 }
+.mvu-route { padding: 14px 0 0; margin-top: 12px; border-top: 1px solid var(--mv-line) }
+.mvu-route h4 { margin: 0; font: 600 15.5px/1.35 var(--mv-font-body) }
+.mvu-route > p { margin: 4px 0 0; color: var(--mv-muted); font-size: 14.5px; line-height: 1.5 }
+/* every item carries its own leading separator, and the list starts 1.6em to the left inside a clipped box, so the
+   separator that would open a line (the first one, and the first on every wrapped line) is cut off */
+/* (4 px of padding leaves room for a focus ring) */
+.mvu-routes .mvu-route,
+.mvu-pubw { overflow: hidden; padding-left: 4px; margin-left: -4px; padding-right: 4px; margin-right: -4px }
+.mvu-route-l {
+  list-style: none;
+  margin: 8px 0 0 -1.6em;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  row-gap: 2px;
+  font: 500 13px/1.7 var(--mv-font-mono);
+}
+.mvu-route-l li { white-space: nowrap }
+.mvu-route-l li::before { content: "·"; display: inline-block; width: 1.6em; text-align: center; color: var(--mv-gilt) }
+.mvu-route-l a { text-underline-offset: 4px }
+/* with a lens on, Where to start shows only that reader's route (Show everything brings the three back) */
+.mvu[data-lens="marketing"] .mvu-route:not([data-lens-route="marketing"]),
+.mvu[data-lens="technology"] .mvu-route:not([data-lens-route="technology"]),
+.mvu[data-lens="ai"] .mvu-route:not([data-lens-route="ai"]),
+.mvu:is([data-lens="marketing"], [data-lens="technology"], [data-lens="ai"]) .mvu-note { display: none }
+.mvu-note {
+  margin: 16px 0 0;
+  color: var(--mv-muted);
+  font-size: 14.5px;
+  line-height: 1.5;
+}
+
+/* ---------------------------------------------------------------- the service record (on paper) */
+.mvu-rec {
+  list-style: none;
+  margin: 20px 0 0;
+  padding: 0;
+  border-bottom: 2px solid var(--mv-ink);
+}
+.mvu-rec li {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: baseline;
+  padding: 8px 6px 8px 4px;
+  border-top: 1px solid var(--mv-ink-line);
+  transition: background-color 0.3s, box-shadow 0.3s;
+}
+.mvu-rec li:first-child { border-top: 2px solid var(--mv-ink) }
+.mvu-rec li.is-hl { background: rgba(74, 50, 168, 0.1); box-shadow: inset 3px 0 0 var(--mv-ink-violet) }
+.mvu-rec-y { grid-column: 1; grid-row: 1 / span 2; color: var(--mv-ink-gilt); font: 500 13px/1.6 var(--mv-font-mono) }
+.mvu-rec-t { grid-column: 2; grid-row: 1; color: var(--mv-ink); font: 600 19px/1.2 var(--mv-font-display) }
+.mvu-rec-x { grid-column: 2; grid-row: 2; color: var(--mv-ink-muted); font-size: 14.5px; line-height: 1.45 }
+.mvu-rec-i { grid-column: 3; grid-row: 1 / span 2; align-self: center; color: var(--mv-ink-violet); font: italic 600 17px/1 var(--mv-font-display) }
+.mvu-team-h {
+  margin: 24px 0 0;
+  color: var(--mv-ink);
+  font: 600 25px/1.1 var(--mv-font-display);
+}
+.mvu-panel--paper .mvu-team-h + p { margin-top: 8px }
+
+/* ---------------------------------------------------------------- open source */
+.mvu-up { list-style: none; margin: 16px 0 0; padding: 0 }
+.mvu-up li { padding: 10px 0; border-top: 1px solid var(--mv-line); font-size: 15px; line-height: 1.5 }
+.mvu-up li:last-child { border-bottom: 1px solid var(--mv-line) }
+.mvu-up-p {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--mv-gilt);
+  font: 500 11.5px/1.4 var(--mv-font-mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+.mvu-up-p a {
+  color: var(--mv-gilt-light);
+  text-decoration: underline;
+  text-decoration-color: rgba(217, 167, 74, 0.45);
+  text-underline-offset: 3px;
+}
+.mvu-up-p a:hover { color: var(--mv-text) }
+.mvu-pub-h {
+  margin: 20px 0 0;
+  color: var(--mv-muted);
+  font: 500 12px/1.4 var(--mv-font-mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+.mvu-pub { list-style: none; margin: 6px 0 0 -1.6em; padding: 0; display: flex; flex-wrap: wrap; font: 500 14px/1.8 var(--mv-font-mono) }
+.mvu-pub li { white-space: nowrap }
+.mvu-pub li::before { content: "·"; display: inline-block; width: 1.6em; text-align: center; color: var(--mv-gilt) }
+.mvu-pub a { text-underline-offset: 4px }
+
+/* ---------------------------------------------------------------- work with me */
+.mvu-close { list-style: none; margin: 14px 0 0; padding: 0 }
+.mvu-close li {
+  position: relative;
+  padding: 7px 0 7px 20px;
+  color: var(--mv-text);
+  line-height: 1.5;
+  transition: color 0.3s;
+}
+.mvu-close li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 1.05em;
+  width: 9px;
+  height: 1px;
+  background: var(--mv-gilt);
+  transition: width 0.3s;
+}
+.mvu[data-lens="marketing"] .mvu-close li:not([data-lens-line="marketing"]),
+.mvu[data-lens="technology"] .mvu-close li:not([data-lens-line="technology"]),
+.mvu[data-lens="ai"] .mvu-close li:not([data-lens-line="ai"]) { color: var(--mv-muted) }
+.mvu[data-lens="marketing"] [data-lens-line="marketing"]::before,
+.mvu[data-lens="technology"] [data-lens-line="technology"]::before,
+.mvu[data-lens="ai"] [data-lens-line="ai"]::before { width: 14px }
+.mvu-invite {
+  margin: 18px 0 0 !important;
+  color: var(--mv-text);
+  font: italic 500 23px/1.35 var(--mv-font-display);
+}
+.mvu-mail { margin: 10px 0 0 !important }
+.mvu-mail a {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--mv-text);
+  font: 500 clamp(27px, 2.5vw, 34px)/1.2 var(--mv-font-display);
+  text-decoration: underline;
+  text-decoration-color: var(--mv-gilt);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 7px;
+  overflow-wrap: anywhere;
+}
+.mvu-mail a:hover { color: var(--mv-gilt-light) }
+
+/* ---------------------------------------------------------------- materials (back matter, small type) */
+.mvu-mat { margin: 16px 0 0; padding: 0 }
+.mvu-mat > div {
+  display: grid;
+  grid-template-columns: 122px minmax(0, 1fr);
+  column-gap: 14px;
+  padding: 8px 0;
+  border-top: 1px solid var(--mv-line);
+}
+.mvu-mat > div:last-child { border-bottom: 1px solid var(--mv-line) }
+.mvu-mat dt { color: var(--mv-gilt); font: 500 11.5px/1.75 var(--mv-font-mono); letter-spacing: 0.12em; text-transform: uppercase }
+.mvu-mat dd { margin: 0; font-size: 14.5px; line-height: 1.5 }
+#materials .mvu-h { font-size: clamp(32px, 2.6vw, 38px) }
+
+/* ================================================================ the chapter rail */
+.mvu-rail {
+  position: absolute;
+  z-index: 5;
+  right: 8px;
+  top: 50%;
+  transform: translateY(-50%);
+  outline: none;
+}
+.mvu-rail-line { display: none }
+@media (min-width: 600px) and (min-height: 501px), (min-width: 600px) and (orientation: portrait) {
+  .mvu-rail::before {
+    content: "";
+    position: absolute;
+    z-index: -1;
+    top: -48px;
+    bottom: -48px;
+    right: -8px;
+    width: 64px;
+    pointer-events: none;
+    background: linear-gradient(270deg, rgba(10, 9, 8, 0.55), rgba(10, 9, 8, 0.32) 55%, rgba(10, 9, 8, 0));
+    -webkit-mask-image: linear-gradient(180deg, transparent, #000 48px, #000 calc(100% - 48px), transparent);
+    mask-image: linear-gradient(180deg, transparent, #000 48px, #000 calc(100% - 48px), transparent);
+  }
+}
+.mvu-rail-s {
+  display: inline-flex;
+  align-items: center;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 7px 13px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(16, 15, 13, 0.8);
+  color: var(--mv-text);
+  font: 600 13px/1.2 var(--mv-font-body);
+  list-style: none;
+  cursor: pointer;
+}
+.mvu-rail-s::-webkit-details-marker { display: none }
+.mvu-rail-s::marker { content: "" }
+.mvu-rail-l,
+.mvu-rail-l ol { list-style: none; margin: 0; padding: 0 }
+
+/* desktop: a vertical minute track on the right edge. A hairline tick per stop, gilt chapter numerals, and the label
+   only on hover or focus. Off-lens stops (is-off, from tour.js) dim to 35%. */
+@media (min-width: 600px) and (min-height: 501px), (min-width: 600px) and (orientation: portrait) {
+  html.mv-js .mvu-rail-d[open] > .mvu-rail-s { display: none }
+  .mvu-rail-d[open] > .mvu-rail-s { margin-bottom: 8px }
+  .mvu-rail-l { display: flex; flex-direction: column; align-items: flex-end; gap: 7px }
+  .mvu-rail-c { position: relative; display: flex; flex-direction: column; align-items: flex-end }
+  .mvu-rail-n {
+    position: absolute;
+    top: 3px;
+    right: 34px;
+    margin: 0;
+    color: var(--mv-gilt);
+    font: 600 13px/1 var(--mv-font-display);
+    letter-spacing: 0.04em;
+    pointer-events: none;
+    text-shadow: 0 1px 4px rgba(0, 0, 0, 0.8);
+  }
+  .mvu-rail-t {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  .mvu-rail a {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    width: 30px;
+    height: 24px;
+    color: var(--mv-text);
+    text-decoration: none;
+    transition: opacity 0.3s;
+  }
+  .mvu-rail a::after {
+    content: "";
+    width: 10px;
+    height: 1px;
+    background: rgba(239, 233, 222, 0.55);
+    box-shadow: 0 0 3px rgba(0, 0, 0, 0.8);
+    transition: width 0.25s, background-color 0.25s;
+  }
+  .mvu-rail a:hover::after { width: 16px; background: var(--mv-text) }
+  .mvu-rail a[aria-current]::after { width: 22px; height: 2px; background: var(--mv-gilt) }
+  .mvu-rail a.is-off { opacity: 0.35 }
+  .mvu-rail a > span {
+    position: absolute;
+    right: 36px;
+    top: 50%;
+    padding: 5px 8px 4px;
+    border-radius: 5px;
+    background: rgba(16, 15, 13, 0.92);
+    color: var(--mv-text);
+    font: 500 11.5px/1.2 var(--mv-font-mono);
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transform: translate(6px, -50%);
+    transition: opacity 0.2s, transform 0.2s;
+  }
+  .mvu-rail a:hover > span,
+  .mvu-rail a:focus-visible > span { opacity: 1; transform: translate(0, -50%) }
+  .mvu-rail a:focus-visible { outline-offset: -2px }
+}
+@media (min-width: 600px) and (max-height: 760px) and (min-height: 501px) {
+  .mvu-rail-l { gap: 2px }
+}
+@media (min-width: 600px) and (max-height: 700px) and (min-height: 501px) {
+  .mvu-rail a { height: 20px }
+}
+
+/* ================================================================ the HUD (bottom left on desktop) */
+.mvu-hud {
+  position: absolute;
+  z-index: 6;
+  left: var(--mvu-edge);
+  right: calc(var(--mvu-edge) + var(--mvu-rail));
+  bottom: 16px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.mvu-hud::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  left: calc(-1 * var(--mvu-edge));
+  right: calc(-1 * (var(--mvu-edge) + var(--mvu-rail)));
+  bottom: -16px;
+  height: 104px;
+  pointer-events: none;
+  background: linear-gradient(0deg, rgba(10, 9, 8, 0.78), rgba(10, 9, 8, 0.5) 45%, rgba(10, 9, 8, 0));
+  -webkit-mask-image: linear-gradient(90deg, #000 0, #000 620px, transparent 900px);
+  mask-image: linear-gradient(90deg, #000 0, #000 620px, transparent 900px);
+}
+.mvu-hud > * { transition: opacity 0.5s ease, visibility 0s }
+/* only the lens chip shows before the scene is live, and in the fallback */
+.mvu:not([data-live]) .mvu-hud > :not(.mvu-chip) { opacity: 0; visibility: hidden }
+.mvu-hud-nav,
+.mvu-hud-tools { display: flex; gap: 8px }
+.mvu-hb {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  box-sizing: border-box;
+  padding: 8px 15px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(16, 15, 13, 0.9);
+  color: var(--mv-text);
+  font: 600 13px/1.2 var(--mv-font-body);
+  white-space: nowrap;
+  cursor: pointer;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  transition: border-color 0.2s, background-color 0.2s, color 0.2s;
+}
+.mvu-hb:hover { border-color: rgba(255, 255, 255, 0.55) }
+.mvu-hb--ic { width: 36px; padding: 0 0 2px; font-size: 19px; line-height: 1 }
+.mvu-hb.mvh-on { border-color: var(--mv-violet); background: var(--mv-violet); color: var(--mv-deep) }
+.mvu-hud-wind { user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; touch-action: none }
+.mvu-flip { display: none }
+.mvu[data-explore] .mvu-flip { display: inline-flex }
+/* ‹ › keep their place in explore mode, so Look around (now Back to the tour) never moves under the pointer */
+.mvu[data-explore] .mvu-hud-nav { visibility: hidden }
+.mvu[data-explore] .mvu-hud-nav .mvu-hb { pointer-events: none }
+.mvu[data-explore] .mvu-look { background: var(--mv-text); color: var(--mv-deep); border-color: transparent }
+.mvu-hint {
+  margin-left: 4px;
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: rgba(16, 15, 13, 0.86);
+  color: var(--mv-text);
+  font: 12px/1.5 var(--mv-font-mono);
+  pointer-events: none;
+}
+.mvu-hint:empty { display: none }
+/* the general instruction is for the arrival; from the first breath on only a hint about what is happening right now
+   shows (the countdown, the crown, the wind, explore mode). The scene marks the general one with data-base. */
+.mvu:not([data-at="top"]):not([data-explore]) .mvu-hint[data-base] { opacity: 0; visibility: hidden; transition: opacity 0.6s ease, visibility 0s 0.6s }
+.mvu-chip { flex: 0 0 100%; margin: 0 }
+.mvu-chip-in {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 4px 4px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(217, 167, 74, 0.55);
+  background: rgba(16, 15, 13, 0.88);
+  color: var(--mv-gilt-light);
+  font: 500 12px/1.3 var(--mv-font-mono);
+  letter-spacing: 0.06em;
+}
+.mvu-chip button {
+  min-height: 30px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  border: 0;
+  background: var(--mv-text);
+  color: var(--mv-deep);
+  font: 600 12.5px/1.2 var(--mv-font-body);
+  letter-spacing: 0;
+  cursor: pointer;
+}
+.mvu-chip button:hover { background: var(--mv-gilt-light) }
+/* in the fallback the HUD's controls have nothing to drive; the lens chip stays */
+.mvu[data-dead] .mvu-hud > :not(.mvu-chip) { display: none }
+
+/* The controls sit over the article, so a link the keyboard moves to is kept clear of them: the browser's own focus
+   scroll and tour.js (onFocusIn) read this padding as the edge of the screen. Desktop: the nav at the top, the HUD's
+   row (and the lens chip's above it) at the bottom. It is set only once the HUD is up, so it never shifts the native
+   anchor jumps a page makes before the tour starts. */
+@media (min-width: 600px) and (min-height: 501px), (min-width: 600px) and (orientation: portrait) {
+  html.mv-js:has(main.mvu[data-live]) { scroll-padding: calc(var(--vp-nav-height, 64px) + 8px) 0 68px }
+  html.mv-js:has(main.mvu[data-live] .mvu-chip) { scroll-padding-bottom: 112px }
+  html.mv-js:has(main.mvu:not([data-live]) .mvu-chip) { scroll-padding-bottom: 64px }
+  /* without JS the chapter list stays closed behind its button, which stands upright in the rail's own column (the 68 px
+     the right-hand panels keep from the edge), so it never sits on a panel */
+  html:not(.mv-js) .mvu-rail-s {
+    writing-mode: vertical-rl;
+    transform: rotate(180deg);
+    width: 36px;
+    min-height: 0;
+    padding: 14px 0;
+    justify-content: center;
+    background: rgba(16, 15, 13, 0.92);
+  }
+}
+
+/* ================================================================ phones (portrait under 600 px, and landscape) */
+@media (max-width: 599px), (max-height: 500px) and (orientation: landscape) {
+  .mvu { --mvu-edge: 16px; --mvu-rail: 0px; --mvu-k: 0.75 }
+  .mvu-breath { --bmin: 32svh }
+  html.mv-js .mvu-breath.is-folded { --bmin: 15svh }
+  /* (a breath that carries a chapter card sizes to its card, below) */
+  .mvu-breath:not(.mvu-breath--card) {
+    height: max(32vh, calc((var(--b) + var(--bx)) * var(--mvu-k) * 1vh));
+    height: max(var(--bmin), calc((var(--b) + var(--bx)) * var(--mvu-k) * 1svh));
+  }
+  .mvu-panel.is-park,
+  html.mv-js .mvu-panel.is-park { position: relative; top: auto }
+  .mvu-arrival { padding-bottom: 28px }
+  /* the HUD sits at the top on phones, so the arrival's ground runs to the bottom edge and across the full width */
+  .mvu-arrival::before {
+    background: linear-gradient(0deg, rgba(10, 9, 8, 0.88) 0%, rgba(10, 9, 8, 0.8) 52%, rgba(10, 9, 8, 0.35) 70%, rgba(10, 9, 8, 0) 84%);
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+  .mvu-arrival h1 { font-size: clamp(48px, 13.5vw, 60px) }
+  .mvu-sub { margin-top: 12px; font-size: 16px }
+  /* the card rides through the top of its breath and the rest is clear, so the stop it opens lands with its subject in
+     view above the sheet; a lens never shortens it */
+  .mvu-breath--card,
+  html.mv-js .mvu:is([data-lens="marketing"], [data-lens="technology"], [data-lens="ai"]) .mvu-breath--card {
+    min-height: max(var(--bmin), calc((var(--b) + var(--bx)) * var(--mvu-k) * 1svh));
+    padding: 40px 16px calc(var(--mvu-park) + 120px);
+  }
+  .mvu-chapter { max-width: 100%; min-width: 0 }
+  .mvu-chapter::before { inset: -12px -14px }
+  .mvu-chapter-h { overflow-wrap: anywhere }
+  .mvu-chapter-h { font-size: clamp(40px, 11vw, 52px) }
+  .mvu-quote { margin-top: 16px }
+  .mvu-quote p { font-size: 18px }
+  .mvu-chapter-lede { margin-top: 14px; font-size: 15px; line-height: 1.5 }
+
+  /* the HUD collapses to a top-right cluster: ‹ ›, Chapters, Look around (each placed on the stage) */
+  .mvu-hud { position: static; display: contents }
+  .mvu-hud::before { display: none }
+  .mvu[data-live] .mvu-ui::before {
+    content: "";
+    position: absolute;
+    z-index: 5;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 76px;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(10, 9, 8, 0.8), rgba(10, 9, 8, 0.45) 55%, rgba(10, 9, 8, 0));
+    transition: opacity 0.5s ease;
+  }
+  .mvu-hud-nav { position: absolute; z-index: 6; top: 10px; right: calc(16px + 116px + 6px + 104px + 6px); gap: 6px }
+  .mvu-look { position: absolute; z-index: 6; top: 10px; right: 16px; width: 116px }
+  .mvu-hb { min-height: 44px; padding: 10px 14px }
+  .mvu-hb--ic { width: 44px; padding: 0 0 2px }
+  .mvu-hud-wind { display: none !important } /* wind lives in the Wading panel */
+  .mvu-flip { position: absolute; z-index: 6; top: 62px; right: 16px }
+  .mvu-chip { position: absolute; z-index: 6; top: 62px; right: 16px; flex: none }
+  .mvu-hint {
+    position: absolute;
+    z-index: 5;
+    top: 66px;
+    left: 16px;
+    max-width: calc(100% - 32px);
+    box-sizing: border-box;
+    margin: 0;
+    overflow: hidden;
+    font-size: 11px;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+  }
+  .mvu-hud:has(.mvu-chip) .mvu-hint,
+  .mvu[data-explore] .mvu-hint { top: 112px }
+  /* phones: the general instruction never shows (the arrival's cue says it); contextual hints still do */
+  .mvu .mvu-hint[data-base] { display: none }
+  .mvu[data-explore] .mvu-hint[data-base] { display: block }
+  /* the arrival keeps its frame for the watch: only Chapters stays at the top until the reader scrolls in */
+  .mvu[data-at="top"]:not([data-explore]) .mvu-hud-nav,
+  .mvu[data-at="top"]:not([data-explore]) .mvu-look { opacity: 0; visibility: hidden }
+  .mvu[data-at="top"]:not([data-explore]):not([data-sheet]) .mvu-ui::before { opacity: 0 }
+  /* without JS the Chapters button is the one control up there, and the page never knows where the reader is: it keeps
+     the same top band at all times, so a sheet passing under the button dims instead of running into it */
+  html:not(.mv-js) .mvu[data-at]:not([data-explore]):not([data-sheet]) .mvu-ui::before {
+    content: "";
+    opacity: 1;
+    position: absolute;
+    z-index: 5;
+    left: 0;
+    right: 0;
+    top: 0;
+    height: 76px;
+    pointer-events: none;
+    background: linear-gradient(180deg, rgba(10, 9, 8, 0.8), rgba(10, 9, 8, 0.45) 55%, rgba(10, 9, 8, 0));
+  }
+  html:not(.mv-js) .mvu-rail-s { background: rgba(16, 15, 13, 0.94) }
+  /* the keyboard's edge of the screen: the nav and the controls' band at the top (see the desktop rule above) */
+  html.mv-js:has(main.mvu[data-live]) { scroll-padding: calc(var(--vp-nav-height, 64px) + 62px) 0 0 }
+  html.mv-js:has(main.mvu[data-live] .mvu-chip) { scroll-padding-top: calc(var(--vp-nav-height, 64px) + 108px) }
+  .mvu-rail-s { transition: right 0.3s ease }
+  .mvu[data-at="top"] .mvu-rail-s { right: 16px }
+  /* Lamp and Run for 10 s move into the Chapters sheet */
+  .mvu-hud-tools { display: none }
+  .mvu[data-sheet][data-live] .mvu-hud-tools { position: absolute; z-index: 8; left: 16px; right: 16px; bottom: 16px; display: flex; gap: 8px }
+  .mvu[data-sheet] .mvu-hint,
+  .mvu[data-sheet] .mvu-chip { display: none }
+
+  /* the rail becomes a 2 px progress hairline under the nav, and the Chapters button opens the same list as a sheet */
+  .mvu-rail { position: static; transform: none }
+  .mvu-rail-line {
+    display: block;
+    position: absolute;
+    z-index: 6;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 2px;
+    background: rgba(239, 233, 222, 0.16);
+    pointer-events: none;
+  }
+  .mvu-rail-fill {
+    position: absolute;
+    inset: 0;
+    background: var(--mv-gilt);
+    transform-origin: 0 50%;
+    transition: transform 0.45s var(--mv-ease, ease);
+  }
+  .mvu-rail-tick { position: absolute; top: 0; width: 1px; height: 6px; margin-left: -0.5px; background: rgba(239, 233, 222, 0.7) }
+  .mvu-rail-s {
+    position: absolute;
+    z-index: 6;
+    top: 10px;
+    right: calc(16px + 116px + 6px);
+    width: 104px;
+    min-height: 44px;
+    justify-content: center;
+    padding: 10px 12px;
+  }
+  .mvu-rail-d[open] > .mvu-rail-s { border-color: var(--mv-gilt); background: rgba(217, 167, 74, 0.18) }
+  .mvu-rail-l {
+    position: absolute;
+    z-index: 7;
+    top: 64px;
+    left: 16px;
+    right: 16px;
+    bottom: 16px;
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: 6px 16px 16px;
+    border-radius: 14px;
+    border: 1px solid var(--mvu-hair);
+    background: rgba(15, 14, 12, 0.96);
+  }
+  .mvu[data-live] .mvu-rail-l { bottom: 76px }
+  .mvu-rail-c { padding: 10px 0 4px; border-top: 1px solid var(--mv-line) }
+  .mvu-rail-c:first-child { border-top: 0 }
+  .mvu-rail-n { margin: 0 0 2px; color: var(--mv-gilt); font: 500 11.5px/1.4 var(--mv-font-mono); letter-spacing: 0.14em; text-transform: uppercase }
+  .mvu-rail-num { font-family: var(--mv-font-display); font-weight: 600; font-size: 15px; letter-spacing: 0.04em; margin-right: 4px }
+  .mvu-rail a {
+    display: flex;
+    align-items: center;
+    min-height: 44px;
+    color: var(--mv-text);
+    font: 500 16px/1.3 var(--mv-font-body);
+    text-decoration: none;
+  }
+  .mvu-rail a[aria-current] { color: var(--mv-gilt-light) }
+  .mvu-rail a[aria-current]::before { content: ""; width: 12px; height: 1px; margin-right: 10px; background: var(--mv-gilt) }
+  .mvu-rail a.is-off { color: var(--mv-muted) }
+
+  /* phones: under the top-right cluster (the hint's place, which the fallback never shows), and under the lens chip */
+  .mvu-fb { top: 62px; left: 16px; right: 16px; max-width: none; width: auto }
+  .mvu-ui:has(.mvu-chip) .mvu-fb { top: 108px }
+  .mvu-callout { display: none !important }
+  .mvu-tip { display: none !important }
+}
+
+/* phone portrait: panels are full-width sheets that never park, and heavy panels fold their tail behind More on <name>.
+   A jump lands the sheet in the lower half, so the subject (the scene offsets it into the top 45%) stays clear above it. */
+@media (max-width: 599px) {
+  .mvu { font-size: 16px; --mvu-park: 50svh }
+  /* a title card right after a folded stop starts below the fold of that stop's landing (its bar sits on the reading
+     line, .70 of the frame down here), as on a desktop */
+  html.mv-js .mvu-stop.is-folded:not([data-open]) + .mvu-breath--card { padding-top: calc(30vh - 40px); padding-top: calc(30svh - 40px) }
+  .mvu-arrival { align-items: flex-end }
+  .mvu-arrival-in { max-width: none; width: 100% }
+  .mvu-arrival-in::before { inset: -24px -16px -16px -16px; border-radius: 24px }
+  /* the lens doors: one wrapped row of compact chips under the subline, not a stack of full-width buttons */
+  .mvu-doors-l { margin-top: 18px }
+  .mvu-doors { gap: 6px 8px }
+  .mvu-door { min-height: 44px; padding: 8px 14px; font-size: 13.5px }
+  .mvu-whole { margin-top: 6px }
+  .mvu-whole a { display: inline-block; padding: 10px 0 }
+  .mvu-cue { display: none }
+
+  .mvu-panel,
+  .mvu-stop[data-side] > .mvu-panel {
+    width: auto;
+    max-width: none;
+    margin-left: 16px;
+    margin-right: 16px;
+    font-size: 16px;
+    text-align: left;
+  }
+  .mvu-panel--box,
+  .mvu-panel--caption {
+    padding: 18px 18px 20px;
+    border-radius: 14px;
+    border: 1px solid var(--mvu-hair);
+    background: rgba(15, 14, 12, 0.92);
+    box-shadow: none;
+  }
+  .mvu-panel--caption::before { display: none }
+  .mvu-panel--opener .mvu-eyebrow { justify-content: flex-start }
+  .mvu-panel--opener .mvu-eyebrow::after { display: none }
+  .mvu-panel--opener .mvu-h { font-size: 42px }
+  .mvu-panel--opener .mvu-body > p { font-size: 17px; margin-left: 0 }
+  .mvu-stop[data-side="center"] .mvu-spec-in,
+  .mvu-stop[data-side="center"] .mvu-links { justify-content: flex-start }
+  .mvu-panel--paper { padding: 22px 18px 20px }
+  h2.mvu-h { font-size: 36px }
+  h3.mvu-h { font-size: 32px }
+  #foreword h2.mvu-h { font-size: 28px }
+  .mvu-standfirst { font-size: 21px }
+  .mvu-links a { padding: 10px 0; font-size: 14px }
+  .mvu-route-l a,
+  .mvu-pub a { display: inline-block; padding: 7px 0 }
+  .mvu-read { min-height: 44px }
+  .mvu-body > p.mvu-statement { font-size: 30px }
+  .mvu-mat > div { grid-template-columns: minmax(0, 1fr) }
+  .mvu-sig img { width: 96px; height: 96px }
+  .mvu-stamp { top: 18px; right: 14px; font-size: 10px }
+
+  html.mv-js .mvu-more-t {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    margin: 12px 0 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--mv-gilt-light);
+    font: 600 15px/1.3 var(--mv-font-body);
+    text-decoration: underline;
+    text-decoration-color: rgba(217, 167, 74, 0.55);
+    text-underline-offset: 5px;
+    cursor: pointer;
+  }
+  html.mv-js .mvu-stop[data-weight="heavy"] .mvu-more:not([data-open]) { display: none }
+  html.mv-js .mvu:is([data-lens="marketing"], [data-lens="technology"], [data-lens="ai"]) .mvu-stop[data-weight="heavy"]:not(.is-folded) .mvu-more { display: block }
+  html.mv-js .mvu:is([data-lens="marketing"], [data-lens="technology"], [data-lens="ai"]) .mvu-stop[data-weight="heavy"]:not(.is-folded) .mvu-more-t { display: none }
+  .mvu-role-v { font-size: 19px }
+}
+
+/* phone landscape: panels take the left 46%, the subject sits to the right */
+@media (max-height: 500px) and (orientation: landscape) {
+  .mvu-arrival { padding-bottom: 16px }
+  .mvu-arrival h1 { font-size: 46px }
+  .mvu-doors-l { margin-top: 12px }
+  .mvu-cue { display: none }
+  .mvu-panel,
+  .mvu-stop[data-side] > .mvu-panel {
+    width: 46%;
+    max-width: none;
+    margin-left: 16px;
+    margin-right: auto;
+    text-align: left;
+  }
+  .mvu-panel--box,
+  .mvu-panel--caption { padding: 16px 18px 18px; background: rgba(15, 14, 12, 0.92); border-radius: 14px; box-shadow: none }
+  .mvu-panel--caption::before { display: none }
+  .mvu-panel--opener .mvu-eyebrow { justify-content: flex-start }
+  .mvu-panel--opener .mvu-eyebrow::after { display: none }
+  .mvu-panel--opener .mvu-body > p { margin-left: 0 }
+  .mvu-stop[data-side="center"] .mvu-spec-in,
+  .mvu-stop[data-side="center"] .mvu-links { justify-content: flex-start }
+  h2.mvu-h { font-size: 32px }
+  h3.mvu-h { font-size: 28px }
+  .mvu-panel--opener .mvu-h { font-size: 36px }
+  .mvu-rail-l { left: auto; width: min(360px, 50%); bottom: 12px }
+  .mvu[data-live] .mvu-rail-l { bottom: 12px }
+  .mvu[data-sheet][data-live] .mvu-hud-tools { left: 16px; right: auto; bottom: 16px }
+  .mvu[data-sheet] .mvu-track { opacity: 1; visibility: visible }
+  /* the hint reads at the bottom of the subject's half, clear of the arrival's H1 and the panels on the left */
+  .mvu-hint,
+  .mvu-hud:has(.mvu-chip) .mvu-hint,
+  .mvu[data-explore] .mvu-hint { top: auto; bottom: 12px; left: auto; right: 16px; max-width: calc(54% - 32px) }
+}
+
+/* ================================================================ ?plates: the capture of the fallback plates */
+.mvu[data-plates] .mvu-track { visibility: hidden }
+.mvu[data-plates] .mvu-stage {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  height: 100vh;
+  min-height: 0;
+}
+.mvu[data-plates] .mvu-ui,
+.mvu[data-plates] .mvu-hud,
+.mvu[data-plates] .mvu-rail,
+.mvu[data-plates] .mvu-callout,
+.mvu[data-plates] .mvu-tip,
+.mvu[data-plates] .mvu-fb { display: none !important }
+
+/* ================================================================ reduced motion: nothing fades or slides */
+@media (prefers-reduced-motion: reduce) {
+  .mvu *,
+  .mvu *::before,
+  .mvu *::after { transition: none !important; animation: none !important }
+}
+
+/* ================================================================ print: the track is the document */
+@media print {
+  .mvu { display: block; background: #fff; color: #000; font-size: 11pt }
+  .mvu-stage,
+  .mvu-ui,
+  .mvu-skip,
+  .mvu-dwell,
+  .mvu-breath:not(.mvu-breath--card),
+  .mvu .mvh-js,
+  .mvu-cue { display: none !important }
+  .mvu-track { pointer-events: auto }
+  .mvu-arrival,
+  .mvu-breath--card { height: auto !important; min-height: 0 !important; padding: 0 0 18pt !important; display: block }
+  .mvu-arrival-in::before,
+  .mvu-chapter::before,
+  .mvu-panel--caption::before { display: none }
+  .mvu-chapter { text-align: left }
+  .mvu-panel,
+  .mvu-stop[data-side] > .mvu-panel {
+    position: static !important;
+    width: auto;
+    max-width: none;
+    margin: 0 0 18pt !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: none !important;
+    box-shadow: none !important;
+    text-align: left;
+  }
+  .mvu-stop { break-inside: avoid-page }
+  .mvu *,
+  .mvu *::before { color: #000 !important; text-shadow: none !important }
+  .mvu .mvu-body { display: block !important }
+  .mvu .mvu-more { display: block !important }
+  .mvu-links a::after { content: " (" attr(href) ")"; font-size: 9pt }
+}
