@@ -262,6 +262,14 @@ html:not(.mv-js) .mvu .mvh-js { display: none !important }
 /* at the end of the page the footer lifts the sticky controls with the article's last edge, so the last stop keeps
    enough room under its panel for its links to clear the HUD and the lens chip */
 .mvu-track > .mvu-stop:last-child > .mvu-dwell { min-height: 84px }
+/* A parked (sticky) panel can slide down into its own stop's dwell, so the dwell alone can't keep the last panel clear
+   of the HUD: on a viewport where the Materials panel parks, its last link ended under the buttons. The clearance has
+   to sit outside the stop, where the sticky panel can't follow. The HUD row is about 52px off the end of main (the lens
+   chip adds a row above it), and the panel's own edge should clear it by about 20px. Phones keep the HUD at the top, so this is desktop only. */
+@media (min-width: 600px) and (min-height: 501px), (min-width: 600px) and (orientation: portrait) {
+  html.mv-js .mvu-track > .mvu-stop:last-child { margin-bottom: 72px }
+  html.mv-js .mvu:has(.mvu-chip) .mvu-track > .mvu-stop:last-child { margin-bottom: 120px }
+}
 /* a lens is the short version of the take: the stops it keeps travel and dwell about half as long, the
    folded ones exactly 15/0, and the two title cards keep less air around them (each lens stays under 22 screens; a
    card's breath never folds, so its card always has room) */
